@@ -1,0 +1,14 @@
+# SearXNG for augur: local, JSON API on, no rate limiter (only you use it).
+use_default_settings: true
+general:
+  instance_name: "augur-search"
+server:
+  secret_key: "REPLACED_BY_SETUP_SCRIPT"
+  limiter: false
+  image_proxy: false
+  method: "GET"
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json

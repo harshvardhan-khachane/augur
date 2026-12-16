@@ -1,0 +1,92 @@
+# augur local stack: Firecrawl (scraping with a real browser) + SearXNG (private meta-search).
+# Trimmed from firecrawl/firecrawl's docker-compose: prebuilt images, Postgres queue, modest resource limits.
+name: augur-stack
+
+x-fc: &fc
+  image: ghcr.io/firecrawl/firecrawl:latest
+  ulimits: { nofile: { soft: 65535, hard: 65535 } }
+  networks: [backend]
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  logging: { driver: json-file, options: { max-size: "10m", max-file: "2" } }
+
+services:
+  api:
+    <<: *fc
+    restart: unless-stopped
+    environment:
+      HOST: "0.0.0.0"
+      PORT: 3002
+      WORKER_PORT: 3005
+      ENV: local
+      USE_DB_AUTHENTICATION: "false"
+      REDIS_URL: redis://redis:6379
+      REDIS_RATE_LIMIT_URL: redis://redis:6379
+      PLAYWRIGHT_MICROSERVICE_URL: http://playwright-service:3000/scrape
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_HOST: nuq-postgres
+      POSTGRES_PORT: 5432
+      NUQ_RABBITMQ_URL: amqp://rabbitmq:5672
+      NUM_WORKERS_PER_QUEUE: 4
+      CRAWL_CONCURRENT_REQUESTS: 6
+      MAX_CONCURRENT_JOBS: 4
+      BROWSER_POOL_SIZE: 3
+      SEARXNG_ENDPOINT: http://searxng:8080
+      HARNESS_STARTUP_TIMEOUT_MS: 120000
+      LOGGING_LEVEL: warn
+    depends_on:
+      redis: { condition: service_started }
+      playwright-service: { condition: service_started }
+      rabbitmq: { condition: service_healthy }
+      nuq-postgres: { condition: service_healthy }
+    ports: ["3002:3002"]
+    command: node dist/src/harness.js --start-docker
+    cpus: 4.0
+    mem_limit: 4G
+
+  playwright-service:
+    image: ghcr.io/firecrawl/playwright-service:latest
+    restart: unless-stopped
+    environment: { PORT: 3000, MAX_CONCURRENT_PAGES: 6, BLOCK_MEDIA: "true" }
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 2.0
+    mem_limit: 2G
+    tmpfs: ["/tmp/.cache:noexec,nosuid,size=512m"]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "2" } }
+
+  redis:
+    image: redis:alpine
+    restart: unless-stopped
+    networks: [backend]
+    command: redis-server --bind 0.0.0.0
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    restart: unless-stopped
+    networks: [backend]
+    command: rabbitmq-server
+    healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"], interval: 5s, timeout: 5s, retries: 10, start_period: 10s }
+
+  nuq-postgres:
+    image: ghcr.io/firecrawl/nuq-postgres:latest
+    restart: unless-stopped
+    environment: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres, POSTGRES_DB: postgres }
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"], interval: 5s, timeout: 5s, retries: 10, start_period: 5s }
+    networks: [backend]
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+  searxng:
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    networks: [backend]
+    ports: ["8888:8080"]
+    volumes: ["./searxng:/etc/searxng"]
+    environment: { SEARXNG_BASE_URL: "http://127.0.0.1:8888/" }
+
+networks:
+  backend: { driver: bridge }
+
+volumes:
+  pgdata:

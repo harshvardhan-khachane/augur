@@ -1,0 +1,12 @@
+data/
+.venv/
+__pycache__/
+*.pyc
+augur-*.md
+augur-*.html
+augur-*.json
+
+# packaging
+*.egg-info/
+build/
+dist/
